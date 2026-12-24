@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Die Seite darf nur Dateien der eigenen Adresse laden und nichts nach außen senden. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<title>My Fuhrpark</title>
+<meta name="description" content="Fahrzeuge, Fahrzeugscheine und Wartungen im Blick. Alle Daten bleiben auf deinem Gerät.">
+<meta name="theme-color" content="#eceff7">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="My Fuhrpark">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"><noscript>Für diese App muss JavaScript eingeschaltet sein.</noscript></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="logic.js"></script>
+<script src="zip.js"></script>
+<script src="ocr.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

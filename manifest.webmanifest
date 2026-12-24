@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "My Fuhrpark",
+  "short_name": "My Fuhrpark",
+  "description": "Fahrzeuge, Fahrzeugscheine und Wartungen im Blick",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#eceff7",
+  "theme_color": "#eceff7",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
