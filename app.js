@@ -132,20 +132,20 @@
   /* ---- Dateien ---- */
   const blobUrl = b => { const u = URL.createObjectURL(b); urls.push(u); return u; };
   const isImg = t => /^image\/(jpeg|png|webp|gif|avif|bmp)$/.test(t);
-  async function shrink(blob, max, rot = 0) {
+  async function shrink(blob, max, rot = 0, quality = .86) {
     const bmp = await createImageBitmap(blob), k = Math.min(1, max / Math.max(bmp.width, bmp.height));
     const w = Math.round(bmp.width * k), g = Math.round(bmp.height * k), q = rot % 180 !== 0;
     const c = document.createElement('canvas'); c.width = q ? g : w; c.height = q ? w : g;
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
     x.translate(c.width / 2, c.height / 2); x.rotate(rot * Math.PI / 180); x.drawImage(bmp, -w / 2, -g / 2, w, g); bmp.close();
-    return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('Bild konnte nicht verarbeitet werden')), 'image/jpeg', .86));
+    return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('Bild konnte nicht verarbeitet werden')), 'image/jpeg', quality));
   }
   async function addFiles(vid, owner, list, max = 2200) {
     let n = 0, bad = 0;
     for (const f of list) {
       let blob = f, type = f.type || 'application/octet-stream', name = f.name || 'Datei';
       if (type.startsWith('image/') && type !== 'image/svg+xml') {
-        try { blob = await shrink(f, max); type = 'image/jpeg'; name = name.replace(/\.[^.]+$/, '') + '.jpg'; } catch { if (owner === 'schein') { bad++; continue; } }
+        try { blob = await shrink(f, max, 0, owner === 'schein' ? .95 : .86); type = 'image/jpeg'; name = name.replace(/\.[^.]+$/, '') + '.jpg'; } catch { if (owner === 'schein') { bad++; continue; } }
       } else if (owner === 'schein') { bad++; continue; }
       await DB.put('files', { id: L.uid(), vid, owner, name, type, blob: blob === f ? new Blob([await f.arrayBuffer()], { type }) : blob, created: Date.now() + n });
       n++;
@@ -408,8 +408,9 @@
     delFile(el) {
       confirmSheet('Datei löschen?', 'Die Datei wird von diesem Gerät gelöscht.', 'Löschen', async () => { await DB.del('files', el.dataset.f); await render(1); toast('Datei gelöscht'); });
     },
-    rotate: el => guard(async () => { const f = await DB.get('files', el.dataset.f); f.blob = await shrink(f.blob, 4000, 90); f.type = 'image/jpeg'; await DB.put('files', f); await render(1); }),
+    rotate: el => guard(async () => { const f = await DB.get('files', el.dataset.f); f.blob = await shrink(f.blob, 4000, 90, .95); f.type = 'image/jpeg'; await DB.put('files', f); await render(1); }),
     ocr: el => scan(ctx(el).v),
+    usePeak(el) { el.closest('form').elements.ps.value = el.dataset.ps; },
     addTask(el) { taskSheet(ctx(el).v, null); },
     editTask(el) { const { v, t } = ctx(el); taskSheet(v, t); },
     async toggle(el) {
@@ -514,10 +515,12 @@
     const d = sheet('Fahrzeugschein wird gelesen', h`<p data-step>Texterkennung wird geladen</p><progress max="1" value="0"></progress><p class="small muted">Das kann auf dem Handy eine Minute dauern. Das Bild bleibt auf deinem Gerät.</p>`, { ok: '', onClose: () => { cancelled = true; } });
     let r;
     try {
-      r = await OCR.run(fs.map(f => f.blob), (s, p) => { if (!cancelled) { $('[data-step]', d).textContent = s; $('progress', d).value = p; } }, () => cancelled);
+      r = await OCR.run(fs.map(f => f.blob), (s, p) => { if (!cancelled) { $('[data-step]', d).textContent = s; $('progress', d).value = p; } }, () => cancelled, L.TYPES[v.type].moto);
     } catch (e) { console.error(e); if (!cancelled) { d.close(); toast('Die Texterkennung konnte nicht starten. Beim ersten Mal braucht sie eine Internetverbindung.'); } return; }
     if (cancelled || !r) return;
     d.close();
+    const peakPs = r.peak ? Math.round(r.peak * 1.35962) : null;
+    if (r.ps == null && peakPs) { r.ps = peakPs; r.kw = r.peak; }
     if (r.whkm && L.TYPES[v.type].electric) r.consumption = r.whkm / 10;
     const keys = ['vin', 'hsn', 'tsn', 'firstReg', 'plate', 'ps', 'vmax', 'weight', 'consumption', 'tireSize'].filter(k => r[k] != null);
     // Feld X: nächste HU, wird zum Termin der TÜV-Wartung
@@ -526,8 +529,8 @@
     if (!keys.length && !hu) return sheet('Nichts Lesbares gefunden', h`<p>Am besten klappt ein scharfes Foto von oben, bei dem der Schein das ganze Bild füllt. Du kannst alle Daten auch selbst eintragen.</p>`, { ok: 'Selbst eintragen', cancel: 'Schließen', onSubmit: () => { location.hash = '#/v/' + v.id + '/edit'; } });
     const same = k => String(v.data[k]) === String(r[k]);
     sheet('Gefundene Daten prüfen', h`<p>Vergleiche die Werte mit dem Schein. Die Texterkennung verwechselt manchmal Zeichen. Übernommen wird, was angehakt ist.</p>
-      ${keys.map(k => { const has = v.data[k] != null && !same(k); return h`<div style="display:flex;gap:.75rem;align-items:flex-start"><input type="checkbox" name="use_${k}" aria-label="${F(k).l} übernehmen" style="margin-top:2.45rem" ${has ? '' : new Raw('checked')}><div style="flex:1;min-width:0">${input(F(k), v, r[k])}${has && h`<p class="small muted">Bisher eingetragen: ${show(k, v)}</p>`}${k === 'ps' && h`<p class="small muted">Umgerechnet aus ${r.kw} kW.${L.TYPES[v.type].electric ? ' Bei Elektrofahrzeugen steht im Schein meist die niedrigere Dauerleistung.' : ''}</p>`}${k === 'consumption' && h`<p class="small muted">Umgerechnet aus ${r.whkm} Wh/km.</p>`}</div></div>`; })}
-      ${hu && h`<div style="display:flex;gap:.75rem;align-items:flex-start"><input type="checkbox" name="use_hu" aria-label="Nächsten TÜV-Termin übernehmen" style="margin-top:2.45rem" ${huOld && huOld > hu ? '' : new Raw('checked')}><div style="flex:1;min-width:0"><label class="f"><span>Nächste HU (TÜV)</span><input type="date" name="hu" value="${hu}"><small>${huOld ? 'Bisher eingetragen: ' + L.fmtDate(huOld) : 'Es zählt der Monat.'}</small></label></div></div>`}`, {
+      ${keys.map(k => { const has = v.data[k] != null && !same(k); return h`<div style="display:flex;gap:.75rem;align-items:flex-start"><input type="checkbox" name="use_${k}" aria-label="${F(k).l} übernehmen" style="margin-top:2.45rem" ${has ? '' : new Raw('checked')}><div style="flex:1;min-width:0">${input(F(k), v, r[k])}${has && h`<p class="small muted">Bisher eingetragen: ${show(k, v)}</p>`}${k === 'ps' && h`<p class="small muted">Umgerechnet aus ${r.kw} kW.${L.TYPES[v.type].electric ? ' Bei Elektrofahrzeugen steht im Schein meist die niedrigere Dauerleistung.' : ''}</p>${peakPs && peakPs !== r.ps && h`<button type="button" class="link" data-act="usePeak" data-ps="${peakPs}">Spitzenleistung übernehmen: ${peakPs} PS (${r.peak} kW)</button>`}`}${k === 'consumption' && h`<p class="small muted">Umgerechnet aus ${r.whkm} Wh/km.</p>`}</div></div>`; })}
+      ${hu && h`<div style="display:flex;gap:.75rem;align-items:flex-start"><input type="checkbox" name="use_hu" aria-label="Nächsten TÜV-Termin übernehmen" style="margin-top:2.45rem" ${huOld && huOld > hu || hu < L.today() ? '' : new Raw('checked')}><div style="flex:1;min-width:0"><label class="f"><span>Nächste HU (TÜV)</span><input type="date" name="hu" value="${hu}"><small>${hu < L.today() ? 'Dieser Termin ist vorbei. War das Fahrzeug seitdem beim TÜV, trage den Monat von der Plakette ein und setze den Haken.' : huOld ? 'Bisher eingetragen: ' + L.fmtDate(huOld) : 'Es zählt der Monat.'}</small></label></div></div>`}`, {
       ok: 'Übernehmen', onSubmit: async f => {
         const out = {};
         for (const k of keys) if (f.elements['use_' + k].checked) { const err = readField(F(k), f, out); if (err) return err; }
