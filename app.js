@@ -464,17 +464,27 @@
     } catch (e) { console.error(e); if (!cancelled) { d.close(); toast('Die Texterkennung konnte nicht starten. Beim ersten Mal braucht sie eine Internetverbindung.'); } return; }
     if (cancelled || !r) return;
     d.close();
-    const keys = ['vin', 'hsn', 'tsn', 'firstReg', 'ps', 'vmax', 'weight', 'tireSize'].filter(k => r[k] != null);
-    if (!keys.length) return sheet('Nichts Lesbares gefunden', h`<p>Am besten klappt ein scharfes Foto von oben, bei dem der Schein das ganze Bild füllt. Du kannst alle Daten auch selbst eintragen.</p>`, { ok: 'Selbst eintragen', cancel: 'Schließen', onSubmit: () => { location.hash = '#/v/' + v.id + '/edit'; } });
+    if (r.whkm && L.TYPES[v.type].electric) r.consumption = r.whkm / 10;
+    const keys = ['vin', 'hsn', 'tsn', 'firstReg', 'plate', 'ps', 'vmax', 'weight', 'consumption', 'tireSize'].filter(k => r[k] != null);
+    // Feld X: nächste HU, wird zum Termin der TÜV-Wartung
+    const huT = v.tasks.find(t => t.key === 'hu'), huI = huT && L.dueInfo(v, { ...huT, enabled: true, snoozeUntil: null }), huOld = huI && !huI.est && huI.due || null;
+    const hu = huT && r.hu && r.hu !== huOld ? r.hu : null;
+    if (!keys.length && !hu) return sheet('Nichts Lesbares gefunden', h`<p>Am besten klappt ein scharfes Foto von oben, bei dem der Schein das ganze Bild füllt. Du kannst alle Daten auch selbst eintragen.</p>`, { ok: 'Selbst eintragen', cancel: 'Schließen', onSubmit: () => { location.hash = '#/v/' + v.id + '/edit'; } });
     const same = k => String(v.data[k]) === String(r[k]);
     sheet('Gefundene Daten prüfen', h`<p>Vergleiche die Werte mit dem Schein. Die Texterkennung verwechselt manchmal Zeichen. Übernommen wird, was angehakt ist.</p>
-      ${keys.map(k => { const has = v.data[k] != null && !same(k); return h`<div style="display:flex;gap:.75rem;align-items:flex-start"><input type="checkbox" name="use_${k}" aria-label="${F(k).l} übernehmen" style="margin-top:2.45rem" ${has ? '' : new Raw('checked')}><div style="flex:1;min-width:0">${input(F(k), v, r[k])}${has && h`<p class="small muted">Bisher eingetragen: ${show(k, v)}</p>`}${k === 'ps' && h`<p class="small muted">Umgerechnet aus ${r.kw} kW.${L.TYPES[v.type].electric ? ' Bei Elektrofahrzeugen steht im Schein meist die niedrigere Dauerleistung.' : ''}</p>`}</div></div>`; })}`, {
+      ${keys.map(k => { const has = v.data[k] != null && !same(k); return h`<div style="display:flex;gap:.75rem;align-items:flex-start"><input type="checkbox" name="use_${k}" aria-label="${F(k).l} übernehmen" style="margin-top:2.45rem" ${has ? '' : new Raw('checked')}><div style="flex:1;min-width:0">${input(F(k), v, r[k])}${has && h`<p class="small muted">Bisher eingetragen: ${show(k, v)}</p>`}${k === 'ps' && h`<p class="small muted">Umgerechnet aus ${r.kw} kW.${L.TYPES[v.type].electric ? ' Bei Elektrofahrzeugen steht im Schein meist die niedrigere Dauerleistung.' : ''}</p>`}${k === 'consumption' && h`<p class="small muted">Umgerechnet aus ${r.whkm} Wh/km.</p>`}</div></div>`; })}
+      ${hu && h`<div style="display:flex;gap:.75rem;align-items:flex-start"><input type="checkbox" name="use_hu" aria-label="Nächsten TÜV-Termin übernehmen" style="margin-top:2.45rem" ${huOld && huOld > hu ? '' : new Raw('checked')}><div style="flex:1;min-width:0"><label class="f"><span>Nächste HU (TÜV)</span><input type="date" name="hu" value="${hu}"><small>${huOld ? 'Bisher eingetragen: ' + L.fmtDate(huOld) : 'Es zählt der Monat.'}</small></label></div></div>`}`, {
       ok: 'Übernehmen', onSubmit: async f => {
         const out = {};
         for (const k of keys) if (f.elements['use_' + k].checked) { const err = readField(F(k), f, out); if (err) return err; }
+        let n = Object.keys(out).length;
+        if (hu && f.elements.use_hu.checked) {
+          if (!L.isDate(f.elements.hu.value)) return 'Bitte den TÜV-Termin als Datum eingeben.';
+          huT.dueOverride = L.endOfMonth(f.elements.hu.value); huT.snoozeUntil = null; await unwarn(v, huT); n++;
+        }
         Object.assign(v.data, out);
         if (out.firstReg && !v.data.year) v.data.year = +out.firstReg.slice(0, 4);
-        await save(v); location.hash = '#/v/' + v.id; toast(Object.keys(out).length + ' Werte übernommen');
+        await save(v); location.hash = '#/v/' + v.id; toast(n === 1 ? 'Ein Wert übernommen' : n + ' Werte übernommen');
       }
     });
   }
