@@ -74,6 +74,16 @@
     else { let s = raw.trim(); if (f.up) s = s.toUpperCase(); if (f.k === 'vin') s = s.replace(/\s/g, ''); out[f.k] = s || null; }
   }
 
+  /* Alle bekannten Kilometerstände, älteste zuerst: eigene Einträge, aktueller Stand und Wartungen */
+  function kmPoints(v) {
+    const d = v.data, m = new Map();
+    const at = (date, km) => { const k = date + '|' + km; if (!m.has(k)) m.set(k, { date, km, names: [], log: null }); return m.get(k); };
+    for (const e of d.kmLog || []) at(e.date, e.km).log = e.id;
+    for (const t of v.tasks) for (const e of t.history) if (e.km != null) at(e.date, e.km).names.push(t.name);
+    if (d.km != null && d.kmDate) at(d.kmDate, d.km).now = true;
+    return [...m.values()].sort((a, b) => a.date.localeCompare(b.date) || a.km - b.km);
+  }
+
   /* ---- Speichern ---- */
   const byId = id => vehicles.find(v => v.id === id);
   async function save(v) {
@@ -202,7 +212,7 @@
     const empty = !['ps', 'vin', 'hsn', 'weight'].some(k => d[k] != null), hu = huOf(v), s = summary(v);
     return h`${top('#/', 'Fahrzeuge', h`<a href="#/v/${v.id}/edit">${I.edit}Bearbeiten</a>`)}
       <header class="hero"><div>${vicon(v.type)}</div>${hu && plakette(hu)}<div><h1>${v.name}</h1><p class="muted">${L.TYPES[v.type].label}${L.TYPES[v.type].moto ? ' mit ' + L.DRIVES[v.drive] : ''}</p>${d.plate && h`<span class="plate"><i></i><span>${d.plate}</span></span>`}</div></header>
-      <div class="km"><div><span class="muted small">Kilometerstand${d.kmDate && d.km != null ? ' vom ' + L.fmtDate(d.kmDate) : ''}</span><br><strong>${d.km == null ? 'Unbekannt' : L.fmtNum(d.km, 0) + ' km'}</strong></div><button class="btn sec" data-act="km" data-v="${v.id}">Aktualisieren</button></div>
+      <div class="km"><div><span class="muted small">Kilometerstand${d.kmDate && d.km != null ? ' vom ' + L.fmtDate(d.kmDate) : ''}</span><br><strong>${d.km == null ? 'Unbekannt' : L.fmtNum(d.km, 0) + ' km'}</strong></div><div class="kmb"><button class="btn sec" data-act="km" data-v="${v.id}">Aktualisieren</button><a class="btn sec" href="#/v/${v.id}/km">Historie</a></div></div>
       <dl class="data">
         ${cell('Leistung', show('ps', v))}${cell('Drehmoment', show('nm', v))}${cell('Leergewicht', show('weight', v))}
         ${cell('Leistungsgewicht', ratio)}${cell('0–100 km/h', show('accel', v))}${cell('Höchstgeschwindigkeit', show('vmax', v))}
@@ -215,6 +225,20 @@
         <li><a class="row" href="#/v/${v.id}/schein"><span class="g"><b>Fahrzeugschein öffnen</b></span>${I.chev}</a></li>
         <li><a class="row" href="#/v/${v.id}/wartung"><span class="g"><b>Wartungsübersicht</b><span class="sts">${s}</span></span>${I.chev}</a></li>
       </ul>`;
+  }
+
+  function vKm(v) {
+    const p = kmPoints(v), n = p.length, a = p[0], z = p[n - 1], days = n > 1 ? L.diffDays(a.date, z.date) : 0, total = n > 1 ? z.km - a.km : 0;
+    const dd = x => x === 1 ? 'ein Tag' : x + ' Tage';
+    return h`${top('#/v/' + v.id, v.name)}<h1>Kilometer-Historie</h1>
+      ${total > 0 && days > 0 && h`<dl class="data" style="border-radius:.75rem;margin-top:1.1rem;grid-template-columns:1fr 1fr"><div><dt>Seit ${L.fmtDate(a.date)}</dt><dd>${L.fmtNum(total, 0)} km</dd></div>${days >= 14 && h`<div><dt>Durchschnitt pro Monat</dt><dd>${L.fmtNum(total / days * 30.44, 0)} km</dd></div>`}</dl>`}
+      <p style="margin-top:1rem"><button class="btn sec wide" data-act="kmAdd" data-v="${v.id}">Früheren Stand nachtragen</button></p>
+      ${n ? h`<section><h2>Gefahrene Kilometer</h2><ul class="list">${p.map((x, i) => {
+        const q = p[i - 1], diff = q && x.km - q.km, t = q && L.diffDays(q.date, x.date);
+        return h`<li class="file"><div class="row" style="cursor:default;background:none"><span class="g"><b>${!q ? 'Erster Eintrag' : diff < 0 ? 'Stand niedriger als davor' : L.fmtNum(diff, 0) + ' km gefahren'}</b>
+          <span class="muted">${!q ? L.fmtDate(x.date) : t === 0 ? 'am ' + L.fmtDate(x.date) : L.fmtDate(q.date) + ' bis ' + L.fmtDate(x.date) + ' '}${q && t > 0 && h`<span style="white-space:nowrap">(${dd(t)})</span>`}</span><br><span class="muted small">Stand ${L.fmtNum(x.km, 0)} km${x.names.length ? ', eingetragen bei: ' + [...new Set(x.names)].join(', ') : ''}</span></span></div>${!x.names.length && h`<button class="icobtn" data-act="delKm" data-v="${v.id}" data-date="${x.date}" data-km="${x.km}" aria-label="Stand vom ${L.fmtDate(x.date)} löschen">${I.trash}</button>`}</li>`;
+      }).reverse()}</ul></section>${n === 1 ? h`<p class="small muted" style="margin-top:.75rem">Sobald ein zweiter Stand erfasst ist, siehst du hier die gefahrenen Kilometer.</p>` : ''}`
+        : h`<div class="note" style="margin-top:1rem"><p>Noch kein Kilometerstand erfasst. Jeder Stand, den du einträgst, erscheint hier mit Datum.</p></div>`}`;
   }
 
   const kindFields = v => h`
@@ -312,7 +336,7 @@
         const v = byId(p[1]), t = v && p[3] && v.tasks.find(t => t.id === p[3]);
         if (!v || (p[3] && !t)) { location.replace(v ? '#/v/' + v.id + '/wartung' : '#/'); return; }
         title = v.name;
-        out = p[2] === 'edit' ? vEdit(v) : p[2] === 'schein' ? await vSchein(v) : p[2] === 'wartung' ? (t ? await vTask(v, t) : vTasks(v)) : vVehicle(v);
+        out = p[2] === 'edit' ? vEdit(v) : p[2] === 'schein' ? await vSchein(v) : p[2] === 'km' ? vKm(v) : p[2] === 'wartung' ? (t ? await vTask(v, t) : vTasks(v)) : vVehicle(v);
       } else { location.replace('#/'); return; }
     } catch (e) { console.error(e); out = h`<h1>Fehler</h1><p>Die Seite konnte nicht geladen werden: ${e.message}</p><p><a href="#/">Zur Startseite</a></p>`; }
     if (my !== seq) return;
@@ -329,7 +353,14 @@
 
   /* ---- Aktionen ---- */
   const ctx = el => { const v = byId(el.dataset.v); return { v, t: v && v.tasks.find(t => t.id === el.dataset.t) }; };
-  function setKm(v, km, date = L.today()) { v.data.km = km; v.data.kmDate = date; }
+  /* Neuer Kilometerstand. Der bisherige bleibt in der Historie; pro Tag gibt es einen Eintrag.
+     log = false: Der Stand steht schon im Verlauf einer Wartung. */
+  function setKm(v, km, date = L.today(), log = true) {
+    const d = v.data, known = kmPoints(v).some(p => p.date === d.kmDate && p.km === d.km && (p.log || p.names.length));
+    if (d.km != null && d.kmDate && d.kmDate !== date && !known) d.kmLog = [...(d.kmLog || []), { id: L.uid(), date: d.kmDate, km: d.km }];
+    if (log) { d.kmLog = (d.kmLog || []).filter(e => e.date !== date); if (km != null) d.kmLog.push({ id: L.uid(), date, km }); }
+    d.km = km; d.kmDate = date;
+  }
   const act = {
     km(el) {
       const { v } = ctx(el); let warned = false;
@@ -341,6 +372,29 @@
           setKm(v, n); await save(v); await render(1); checkWarnings();
         }
       }).querySelector('input').select();
+    },
+    kmAdd(el) {
+      const { v } = ctx(el); let warned = '';
+      sheet('Früheren Stand nachtragen', h`<label class="f"><span>Datum</span><input type="date" name="date" max="${L.today()}"></label><label class="f"><span>Kilometerstand</span><span class="unit" style="display:block;margin:0"><input name="km" inputmode="numeric" autocomplete="off"><em>km</em></span></label>`, {
+        onSubmit: async f => {
+          const date = f.elements.date.value, n = parseNum(f.elements.km.value, 0);
+          if (!L.isDate(date) || date > L.today()) return 'Bitte ein Datum bis heute wählen.';
+          if (n == null || Number.isNaN(n) || n > 9999999) return 'Bitte eine ganze Zahl eingeben.';
+          const p = kmPoints(v).filter(x => x.date !== date), bad = p.filter(x => x.date < date).some(x => x.km > n) || p.some(x => x.date > date && x.km < n);
+          if (bad && warned !== date + n) { warned = date + n; return 'Der Stand passt nicht zu den anderen Einträgen. Zum Übernehmen noch einmal speichern.'; }
+          if (v.data.km == null || !v.data.kmDate || date >= v.data.kmDate) setKm(v, n, date);
+          else v.data.kmLog = [...(v.data.kmLog || []).filter(e => e.date !== date), { id: L.uid(), date, km: n }];
+          await save(v); await render(1); toast('Stand gespeichert');
+        }
+      });
+    },
+    delKm(el) {
+      const { v } = ctx(el), date = el.dataset.date, km = +el.dataset.km;
+      confirmSheet('Stand löschen?', 'Der Eintrag vom ' + L.fmtDate(date) + ' mit ' + L.fmtNum(km, 0) + ' km wird entfernt.', 'Löschen', async () => {
+        const d = v.data; d.kmLog = (d.kmLog || []).filter(e => !(e.date === date && e.km === km));
+        if (d.km === km && d.kmDate === date) { d.km = d.kmDate = null; const l = kmPoints(v).pop(); if (l) { d.km = l.km; d.kmDate = l.date; } }
+        await save(v); await render(1); toast('Stand gelöscht');
+      });
     },
     delVehicle(el) {
       const { v } = ctx(el);
@@ -406,7 +460,7 @@
           if (newest) {
             t.snoozeUntil = null; t.dueOverride = null;
             if (tires) { t.tireType = tt; t.tireNames = { ...t.tireNames, [tt]: tn }; t.tireSince = null; }
-            if (km != null && (v.data.km == null || km > v.data.km)) setKm(v, km, date);
+            if (km != null && (v.data.km == null || km > v.data.km)) setKm(v, km, date, false);
           }
           await save(v); await unwarn(v, t);
           if (f.elements.files.files.length) await addFiles(v.id, t.id, f.elements.files.files);
@@ -515,7 +569,7 @@
   const date = s => L.isDate(s) ? s : null;
   function cleanVehicle(r) {
     if (!r || !okId(r.id) || !L.TYPES[r.type] || !Array.isArray(r.tasks)) throw new Error('Ein Fahrzeug im Backup ist unvollständig.');
-    const d = r.data || {}, data = { km: num(d.km), kmDate: date(d.kmDate), notes: str(d.notes, 5000) };
+    const d = r.data || {}, data = { km: num(d.km), kmDate: date(d.kmDate), kmLog: (Array.isArray(d.kmLog) ? d.kmLog : []).filter(e => e && L.isDate(e.date) && num(e.km) != null).map(e => ({ id: okId(e.id) ? e.id : L.uid(), date: e.date, km: e.km })), notes: str(d.notes, 5000) };
     for (const f of FIELDS) data[f.k] = f.n != null ? num(d[f.k]) : f.date ? date(d[f.k]) : str(d[f.k], 60) || null;
     const tasks = r.tasks.map(t => {
       if (!t || !okId(t.id)) throw new Error('Eine Wartung im Backup ist unvollständig.');
